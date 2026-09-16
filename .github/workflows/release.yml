@@ -5,6 +5,9 @@ on:
     tags:
       - 'v*'
 
+permissions:
+  contents: write
+
 jobs:
   release:
     runs-on: ${{ matrix.os }}
@@ -34,8 +37,9 @@ jobs:
         run: npm run check && npm run audit:prod
 
       - name: Create config.js from secrets
-        # Avoid template literals / backticks — bash treats them as command substitution
-        run: node -e "var fs=require('fs'),u=process.env.SB_URL,k=process.env.SB_KEY;fs.writeFileSync('config.js','module.exports={supabaseUrl:\"'+u+'\",supabaseKey:\"'+k+'\"};');"
+        # Use only single quotes inside the script so it works in Bash and PowerShell.
+        run: >-
+          node -e "require('fs').writeFileSync('config.js', 'module.exports = ' + JSON.stringify({ supabaseUrl: process.env.SB_URL, supabaseKey: process.env.SB_KEY }) + ';\n')"
         env:
           SB_URL: ${{ secrets.SUPABASE_URL }}
           SB_KEY: ${{ secrets.SUPABASE_KEY }}
@@ -43,11 +47,11 @@ jobs:
       - name: Build and publish (Windows)
         if: runner.os == 'Windows'
         env:
-          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npm run release:win
 
       - name: Build and publish (Linux)
         if: runner.os == 'Linux'
         env:
-          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npm run release:linux
