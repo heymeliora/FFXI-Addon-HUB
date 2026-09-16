@@ -1,7 +1,8 @@
 {
   "name": "ffxi-addon-hub",
-  "version": "1.1.4",
+  "version": "1.1.5",
   "description": "FFXI Windower Addon Manager",
+  "desktopName": "com.ffxi.addon-manager.desktop",
   "main": "main.js",
   "author": "Garyfromwork",
   "license": "ISC",
@@ -9,7 +10,12 @@
   "scripts": {
     "start": "electron .",
     "build": "electron-builder --publish=never",
-    "release": "electron-builder --win --linux --publish=always"
+    "release": "electron-builder --win --linux --publish=always",
+    "release:win": "electron-builder --win --publish=always",
+    "release:linux": "electron-builder --linux --publish=always",
+    "check": "node --check main.js && node --check preload.js && node --test",
+    "test": "node --test",
+    "audit:prod": "npm audit --omit=dev"
   },
   "build": {
     "appId": "com.ffxi.addon-manager",
@@ -20,7 +26,10 @@
       "preload.js",
       "index.html",
       "config.js",
-      "node_modules/**/*"
+      "security.js",
+      "archive-service.js",
+      "installed-addon-service.js",
+      "markdown-service.js"
     ],
     "publish": {
       "provider": "github",
@@ -49,8 +58,32 @@
       "shortcutName": "FFXI Addon HUB"
     },
     "linux": {
+      "syncDesktopName": true,
       "target": [
-        { "target": "zip", "arch": ["x64"] }
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "rpm",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
       ],
       "icon": "assets/icon.png",
       "category": "Game",
@@ -66,14 +99,19 @@
   },
   "devDependencies": {
     "electron": "^42.3.0",
-    "electron-builder": "^24.13.3"
+    "electron-builder": "^26.15.3"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.106.2",
-    "adm-zip": "^0.5.17",
+    "adm-zip": "^0.6.0",
     "dotenv": "^17.4.2",
     "electron-log": "^5.4.4",
-    "electron-updater": "^6.8.3",
-    "marked": "^18.0.4"
+    "electron-updater": "^6.8.9",
+    "marked": "^18.0.4",
+    "sanitize-html": "^2.17.6"
+  },
+  "overrides": {
+    "js-yaml": "^4.3.0",
+    "undici": "^7.28.0"
   }
 }

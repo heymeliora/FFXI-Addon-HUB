@@ -28,7 +28,10 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y rpm fakeroot
 
       - name: Install npm dependencies
-        run: npm install
+        run: npm ci
+
+      - name: Verify source and production dependencies
+        run: npm run check && npm run audit:prod
 
       - name: Create config.js from secrets
         # Avoid template literals / backticks — bash treats them as command substitution
@@ -37,7 +40,14 @@ jobs:
           SB_URL: ${{ secrets.SUPABASE_URL }}
           SB_KEY: ${{ secrets.SUPABASE_KEY }}
 
-      - name: Build and publish
+      - name: Build and publish (Windows)
+        if: runner.os == 'Windows'
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
-        run: npm run release
+        run: npm run release:win
+
+      - name: Build and publish (Linux)
+        if: runner.os == 'Linux'
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+        run: npm run release:linux

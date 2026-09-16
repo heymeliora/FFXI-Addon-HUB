@@ -1,276 +1,266 @@
 # FFXI Addon HUB
 
-A community-built addon manager for **Final Fantasy XI Windower** — browse, install, and update Windower addons from a polished desktop app, similar to CurseForge or Nexus Mods.
+A community desktop manager for **Final Fantasy XI Windower 4**. Browse community addons, install them safely, track versions and local changes, organize packs, review addons, and connect with other players.
 
-Built with **Electron** and **Supabase**.
+Built with Electron and Supabase.
 
----
 ## Screenshots
-<img width="1202" height="751" alt="browse" src="https://github.com/user-attachments/assets/d7466d82-db53-4ff6-92ea-3653a1ea5c4a" />
-<img width="1202" height="751" alt="library" src="https://github.com/user-attachments/assets/d8d80ced-3ef3-48cf-8e50-c9fb667548f0" />
-<img width="1920" height="1032" alt="profile" src="https://github.com/user-attachments/assets/cec49892-7348-4cbf-b01f-f24236ba9a8f" />
-<img width="1920" height="1032" alt="friends" src="https://github.com/user-attachments/assets/09e78931-ae56-4e67-9edd-799342ddb6de" />
-<img width="1920" height="1032" alt="messages" src="https://github.com/user-attachments/assets/e1949d8f-3ff2-48a2-a24d-6a20f60ab522" />
-<img width="1920" height="1032" alt="addon-overview" src="https://github.com/user-attachments/assets/933a5896-c84c-42b5-b217-447f4c203016" />
-<img width="1920" height="1032" alt="addon-readme" src="https://github.com/user-attachments/assets/48c4f512-6113-40eb-a83b-be6f872edf0a" />
 
+<img width="1202" height="751" alt="Browse addons" src="https://github.com/user-attachments/assets/d7466d82-db53-4ff6-92ea-3653a1ea5c4a" />
+<img width="1202" height="751" alt="Tracked addon library" src="https://github.com/user-attachments/assets/d8d80ced-3ef3-48cf-8e50-c9fb667548f0" />
+<img width="1920" height="1032" alt="User profile" src="https://github.com/user-attachments/assets/cec49892-7348-4cbf-b01f-f24236ba9a8f" />
+<img width="1920" height="1032" alt="Friends" src="https://github.com/user-attachments/assets/09e78931-ae56-4e67-9edd-799342ddb6de" />
+<img width="1920" height="1032" alt="Direct messages" src="https://github.com/user-attachments/assets/e1949d8f-3ff2-48a2-a24d-6a20f60ab522" />
+<img width="1920" height="1032" alt="Addon overview" src="https://github.com/user-attachments/assets/933a5896-c84c-42b5-b217-447f4c203016" />
+<img width="1920" height="1032" alt="Sanitized addon README" src="https://github.com/user-attachments/assets/48c4f512-6113-40eb-a83b-be6f872edf0a" />
 
 ## Download
 
-Go to the [**Releases**](../../releases/latest) page and grab the file for your platform:
+Open the [latest release](../../releases/latest) and choose the package for your platform:
 
-| Platform | File |
+| Platform | Package |
 |---|---|
-| Windows | `FFXI-Addon-HUB-Setup-x.x.x.exe` |
-| Ubuntu / Debian | `ffxi-addon-hub_x.x.x_amd64.deb` |
-| Fedora / RHEL / openSUSE | `ffxi-addon-hub-x.x.x.x86_64.rpm` |
-| Any Linux (universal) | `FFXI-Addon-HUB-x.x.x.AppImage` |
+| Windows x64 | `FFXI-Addon-HUB-Setup-x.x.x.exe` |
+| Ubuntu / Debian x64 | `ffxi-addon-hub_x.x.x_amd64.deb` |
+| Fedora / RHEL / openSUSE x64 | `ffxi-addon-hub-x.x.x.x86_64.rpm` |
+| Linux x64 | `FFXI-Addon-HUB-x.x.x.AppImage` or ZIP |
 
-**Windows:** Run the installer — it creates a Start Menu shortcut and desktop icon.
+On Windows, run the installer to create Start Menu and desktop shortcuts.
 
-**Debian / Ubuntu:**
+Debian or Ubuntu:
+
 ```bash
 sudo dpkg -i ffxi-addon-hub_*.deb
 ```
 
-**Fedora / RHEL / openSUSE:**
+Fedora, RHEL, or openSUSE:
+
 ```bash
-sudo rpm -i ffxi-addon-hub-*.rpm
-# or with dnf:
 sudo dnf install ffxi-addon-hub-*.rpm
 ```
 
-**AppImage (any distro):**
+AppImage:
+
 ```bash
-chmod +x FFXI-Addon-HUB-*.AppImage && ./FFXI-Addon-HUB-*.AppImage
+chmod +x FFXI-Addon-HUB-*.AppImage
+./FFXI-Addon-HUB-*.AppImage
 ```
 
-If you run FFXI through Wine, point the Windower path to your Wine prefix location (e.g. `~/.wine/drive_c/Windower`).
+When using Wine or a Steam Deck, select the Windower root inside the relevant Wine prefix. Windower 4 support on Linux can vary by installation.
 
-The app checks for updates automatically on every launch.
-
-> **No account or setup required to browse.** Sign up for a free account inside the app to install addons, leave reviews, and message other users.
-
----
+The packaged app checks for HUB updates automatically. Browsing, installing, tracking, and removing addons do not require an account. Reviews, profiles, friends, messaging, submissions, and pack creation require sign-in.
 
 ## Features
 
-- **Browse & Search** — Browse all community addons with live search and sorting (A–Z, by author, etc.)
-- **One-click Install / Update / Uninstall** — Addons are downloaded and extracted directly into your Windower directory
-- **My Library** — See only the addons you have installed
-- **Star Ratings & Reviews** — Rate and review any addon; see community scores on every card
-- **User Profiles** — Avatar upload, bio, and private notes that sync across devices
-- **Direct Messaging** — Send DMs to other users directly from the app
-- **Submit Addons** — Any logged-in user can submit a new addon via a form with GitHub auto-fill
-- **Auto-updates** — The app updates itself silently in the background
-- **Keyboard shortcuts** — `Ctrl+1` Browse · `Ctrl+2` Library · `Ctrl+3` Profile · `Ctrl+4` Messages
-
----
+- **Browse and search** — Search community addons by name, author, keyword, and tag.
+- **Safe installation** — Download, validate, stage, and install addon archives directly into the configured Windower directory.
+- **Tracked library** — See installed versions, available updates, local modifications, and existing untracked folders.
+- **Update checks** — Compare tracked GitHub branch or tag revisions, catalog versions when present, and changed download sources.
+- **Addon packs** — Browse shared packs and install selected addons while recording each installation.
+- **Ratings and reviews** — Review addons and see aggregate ratings.
+- **Profiles and friends** — Maintain a public profile, private notes, friend requests, and user discovery.
+- **Encrypted direct messages** — Encrypt message content locally before storing it in Supabase.
+- **Community submissions** — Submit individual addons, upload ZIP archives, or import repositories from GitHub.
+- **Moderation tools** — Review submissions and reports, update tags, and publish announcements.
+- **Desktop updates** — Download application releases through `electron-updater` and GitHub Releases.
+- **Keyboard shortcuts** — `Ctrl+1` Browse · `Ctrl+2` Library · `Ctrl+3` Profile · `Ctrl+4` Messages.
 
 ## Getting Started
 
-### 1 — Set your Windower path
+### 1. Select Windower
 
-Go to **⚙ Settings** and click **Browse for Folder** to select your Windower 4 installation directory — the folder that contains the `addons` subfolder (e.g. `C:\Windower`).
+Open **Settings**, choose **Browse for Folder**, and select the Windower root—the directory containing the `addons` folder. A typical Windows path is `C:\Windower`.
 
-### 2 — Browse and install
+The selected location is validated for structure and write access, then stored by the Electron main process. If an older release stored the path only in browser storage, you may need to select it once after upgrading.
 
-Use the **Browse** view to search, sort, and install addons. Click any card to see the full description, star rating, and community reviews, then hit **Install**.
+### 2. Install an addon
 
-### 3 — Create an account (optional)
+Open **Browse**, select an addon, and choose **Install**. The HUB downloads the archive over HTTPS, validates it, extracts it into a temporary staging directory, and moves the completed addon into `Windower/addons`.
 
-Click **Sign In** in the sidebar to register a free account. An account lets you:
-- Install and track addons
-- Leave ratings and reviews
-- Set up a profile with an avatar and bio
-- Send direct messages to other users
-- Submit new addons to the community
+Reinstalling an existing untracked folder requires confirmation because the catalog copy replaces that folder.
 
----
+### 3. Use the tracked library
 
-## Feature Guide
+Open **My Library** to see recognized catalog addons found in your Windower directory. Status badges mean:
 
-### Installing Addons
+| Status | Meaning |
+|---|---|
+| **Installed** | The tracked files match the version installed by the HUB. |
+| **Update available** | The catalog source, catalog version, or tracked GitHub revision has changed. |
+| **Modified** | At least one tracked installed file was edited or removed locally. Additional generated configuration files are ignored. |
+| **Untracked** | The folder exists, but it was not installed by the HUB or has no matching local manifest entry. |
 
-- Search by name, author, or keyword
-- Sort by Default, Name A–Z, Name Z–A, or By Author
-- Click **Install** on any card, or open the detail panel for the full description and reviews first
-- Click **Uninstall** from the detail panel to remove an addon (a confirmation prompt appears)
+Choose **Check for Updates** to force a fresh GitHub revision check. Normal checks use a 30-minute cache. Reinstall an untracked addon from its catalog entry to begin tracking it.
 
-### Reviews & Ratings
+### 4. Sign in when needed
 
-- Open any addon's detail panel and switch to the **Reviews** tab
-- Pick a star rating, write an optional review, and click **Submit Review**
-- Average ratings are shown on every card in the grid
+An account is optional for addon management. Sign in to:
 
-### Profile
+- Write or edit reviews.
+- Maintain a profile and private notes.
+- Add friends and exchange encrypted messages.
+- Submit addons and create packs.
+- Access moderation features when authorized.
 
-- Go to **◎ Profile** to set your display name, upload an avatar, and write a bio
-- **Private Notes** are only visible to you — useful for tracking addon configs or keybinds
-- Your profile is visible to other users when they view your reviews
+## Version and Integrity Tracking
 
-### Direct Messages
+Every successful managed installation records a local manifest entry containing:
 
-- Click **✉ Messages** in the sidebar
-- Click **+ New** to find a user by username and start a conversation
-- Press **Enter** to send, **Shift+Enter** for a new line
-- An unread badge on the Messages nav item updates in the background
-- Click **✉ DM** on any review card to message that reviewer directly
+- Catalog addon ID and folder name.
+- Download and repository URLs.
+- Parsed branch or tag when it can be derived from the archive URL.
+- GitHub commit revision when available.
+- `_addon.version` detected from Lua source when present.
+- SHA-256 hash of the downloaded archive.
+- SHA-256 hashes for installed files.
+- Installation timestamp.
 
-### Submitting Addons
+The manifest is local to the computer and Windower path. Query strings are ignored when comparing download URLs so expiring signed URLs do not create false updates. GitHub checks use the unauthenticated GitHub API and can therefore be limited by GitHub rate limits.
 
-1. Click **+ Submit Addon** in the Browse header (requires sign-in)
-2. Paste a GitHub repo URL — name, author, description, and download URL are auto-filled via the GitHub API
-3. Confirm the **Folder Name** matches what Windower expects (usually the repo name)
-4. Click **Submit Addon** — it appears in Browse immediately
+Version tracking begins with installations made by this release. Existing folders are intentionally reported as **Untracked** instead of being silently claimed. Backup and rollback support is not yet included, so preserve important custom files before replacing an addon.
 
----
+## Security Model
 
-## For Developers / Contributors
+The desktop app treats catalog content and addon archives as untrusted input:
 
-> **This section is only for developers who want to run the code locally or contribute.** Regular users just download the installer from the Releases page — there is nothing to configure.
+- Renderer code runs with context isolation, Node integration disabled, and Electron sandboxing enabled.
+- New windows and unexpected renderer navigation are blocked.
+- The preload bridge exposes explicit IPC operations rather than Node.js APIs.
+- Sensitive IPC calls validate their sender, and authenticated operations verify the active Supabase user in the main process.
+- External links and downloads require HTTPS; external links cannot contain embedded credentials.
+- Remote README Markdown is converted and sanitized before display.
+- Addon folder names and archive paths must remain inside the configured `Windower/addons` directory.
+- Archives reject unsafe paths and symbolic links and are limited to 50 MB downloaded, 200 MB extracted, and 5,000 entries.
+- Installation uses a staging directory and restores the prior addon if replacement fails.
+- Sessions and messaging private keys use Electron `safeStorage`. If OS credential encryption is unavailable, sessions are not persisted and encrypted messaging key creation is disabled.
+- Supabase Row Level Security remains the final authorization boundary for hosted data.
 
-### Prerequisites
+The bundled Supabase anon key is public by design. Never put a Supabase service-role key, GitHub token, signing credential, or other secret in `config.js` or renderer-accessible code.
 
-- [Node.js](https://nodejs.org/) 18+
+## Messaging Notes
 
-### Local Setup
+Message bodies use a per-conversation AES-256-GCM key wrapped for each participant with RSA-OAEP. Private RSA keys remain on the local device and are encrypted with the operating system credential store.
+
+Key transfer and recovery across multiple devices are not implemented yet. To avoid corrupting existing conversations, the app refuses to overwrite an account public key when a different device already owns the corresponding private key. Legacy plaintext messages can still be displayed.
+
+## Local Data
+
+The app stores the following under Electron's platform-specific user-data directory:
+
+| Data | Purpose |
+|---|---|
+| `preferences.json` | Main-process-owned Windower path. |
+| `installed-addons.json` | Local version, source, archive hash, and file-integrity manifest. |
+| `session.json` | OS-encrypted Supabase session tokens when credential encryption is available. |
+| `keys/<user-id>.json` | OS-encrypted local messaging keypair. |
+| Electron log files | Updater and diagnostic logs. |
+
+Profile data, reviews, packs, reports, announcements, friendships, encrypted message records, and public upload URLs are stored in Supabase according to the deployed RLS policies.
+
+## Development
+
+### Requirements
+
+- Node.js 22 LTS
+- npm
+- Windows or Linux packaging prerequisites for the targets you intend to build
+
+### Local setup
 
 ```bash
 git clone https://github.com/Garyfromwork/FFXI-Addon-HUB.git
 cd FFXI-Addon-HUB
-npm install
+npm ci
+npm start
 ```
 
-Create a `config.js` in the project root (this file is gitignored):
+`config.js` contains the Supabase project URL and public anon key used by the app:
 
 ```js
 module.exports = {
   supabaseUrl: 'https://your-project.supabase.co',
-  supabaseKey: 'your-anon-key',
+  supabaseKey: 'your-public-anon-key',
 };
 ```
 
-Contact the project owner for the config values if you are contributing to the official instance.
+The release workflow generates this file from `SUPABASE_URL` and `SUPABASE_KEY` repository secrets. Only an anon key is appropriate here because `config.js` is included in packaged releases.
+
+### Project layout
+
+| Path | Responsibility |
+|---|---|
+| `main.js` | Electron lifecycle, Supabase access, authentication, and IPC handlers. |
+| `preload.js` | Restricted renderer-to-main bridge. |
+| `index.html` | Current renderer UI, styles, and feature controllers. |
+| `archive-service.js` | Bounded downloads, archive validation, staged installation, hashing, and version detection. |
+| `installed-addon-service.js` | Local manifest, GitHub revisions, modification checks, and status calculation. |
+| `markdown-service.js` | Markdown rendering and HTML sanitization. |
+| `security.js` | URL, IPC sender, folder-name, and path-containment validation. |
+| `test/` | Node test-runner security and installation-manifest regression tests. |
+| `.github/workflows/ci.yml` | Windows and Linux pull-request verification. |
+| `.github/workflows/release.yml` | Tagged Windows and Linux release builds. |
+
+### Checks
 
 ```bash
-npm start
+npm run check
+npm run test
+npm run audit:prod
 ```
 
-### Building an Installer
+`npm run check` performs JavaScript syntax validation and runs the Node test suite. CI runs the checks and the production dependency audit on both Windows and Linux.
+
+### Build
+
+Build the current platform without publishing:
 
 ```bash
 npm run build
 ```
 
-The installer is created in the `dist/` folder.
+Artifacts are written to `dist/`.
 
-### Publishing a Release
+### Release
 
-Requires a GitHub Classic Personal Access Token (`repo` scope) set as `GH_TOKEN`:
+Tagged releases are built by GitHub Actions. Windows and Linux use separate release scripts so each runner builds only its native targets:
 
-```powershell
-$env:GH_TOKEN="ghp_yourtoken"
-npm run release
+```bash
+npm run release:win
+npm run release:linux
 ```
 
-Bump `version` in `package.json` before each release. Users already running the app will be notified automatically.
+Publishing requires `GH_TOKEN`. Bump `version` in `package.json`, create a `v*` tag, and push the tag to start the release workflow.
 
----
+Windows code signing requires the appropriate electron-builder signing environment variables and certificate material. Do not store signing credentials in the repository.
 
 ## Self-Hosting
 
-If you want to fork this project and run your own independent community hub, you will need your own Supabase project. Run the SQL below in the Supabase SQL Editor, then create `config.js` with your own credentials and build the installer.
+Self-hosting requires a Supabase project with the schema, storage buckets, functions, and RLS policies used by the current app. The application currently references at least:
 
-<details>
-<summary>Database setup SQL</summary>
+- `addons`, `profiles`, `reviews`, and `messages`
+- `conversation_keys` and `friendships`
+- `addon_packs` and `addon_pack_items`
+- `reports` and `announcements`
+- `avatars`, `addon-files`, and screenshot storage buckets
 
-```sql
--- Addons
-create table public.addons (
-  id uuid default gen_random_uuid() primary key,
-  name text not null,
-  author text,
-  description text,
-  folder_name text not null,
-  download_url text not null,
-  created_at timestamptz default now()
-);
-alter table public.addons enable row level security;
-create policy "Anyone can view addons" on public.addons for select using (true);
-create policy "Authenticated users can submit addons" on public.addons for insert to authenticated with check (true);
+The repository does not yet contain authoritative Supabase migrations. The older partial SQL example was removed because it did not describe the current feature set or all required ownership policies. Do not deploy permissive placeholder policies. Export the production schema or add reviewed migrations before treating a fork as a turnkey hosted deployment.
 
--- Profiles
-create table public.profiles (
-  id uuid references auth.users primary key,
-  username text,
-  avatar_url text,
-  bio text,
-  notes text
-);
-alter table public.profiles enable row level security;
-create policy "Profiles are public" on public.profiles for select using (true);
-create policy "Users can insert own profile" on public.profiles for insert to authenticated with check (auth.uid() = id);
-create policy "Users can update own profile" on public.profiles for update to authenticated using (auth.uid() = id);
+All user-owned mutations should enforce `auth.uid()` ownership in RLS, and administrative mutations should verify an administrator claim or protected profile flag at the database boundary.
 
--- Reviews
-create table public.reviews (
-  id uuid default gen_random_uuid() primary key,
-  addon_id uuid references public.addons on delete cascade,
-  user_id uuid references auth.users,
-  rating int check (rating between 1 and 5),
-  review_text text,
-  created_at timestamptz default now()
-);
-alter table public.reviews enable row level security;
-create policy "Anyone can view reviews" on public.reviews for select using (true);
-create policy "Authenticated users can submit reviews" on public.reviews for insert to authenticated with check (auth.uid() = user_id);
-
--- Messages
-create table public.messages (
-  id uuid default gen_random_uuid() primary key,
-  sender_id uuid references public.profiles(id) on delete cascade not null,
-  receiver_id uuid references public.profiles(id) on delete cascade not null,
-  content text not null check (char_length(content) > 0),
-  read boolean default false not null,
-  created_at timestamptz default now() not null
-);
-alter table public.messages enable row level security;
-create policy "Users can read their own messages" on public.messages for select to authenticated
-  using (auth.uid() = sender_id or auth.uid() = receiver_id);
-create policy "Users can send messages" on public.messages for insert to authenticated
-  with check (auth.uid() = sender_id);
-create policy "Receivers can mark messages read" on public.messages for update to authenticated
-  using (auth.uid() = receiver_id);
-```
-
-Create an `avatars` storage bucket set to **Public**, then:
-
-```sql
-create policy "Users can upload own avatar" on storage.objects for insert to authenticated
-  with check (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text);
-create policy "Users can update own avatar" on storage.objects for update to authenticated
-  using (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text);
-create policy "Anyone can view avatars" on storage.objects for select to public
-  using (bucket_id = 'avatars');
-```
-
-</details>
-
----
-
-## Tech Stack
+## Technology
 
 | Layer | Technology |
 |---|---|
 | Desktop shell | Electron 42 |
-| Backend / Auth / DB | Supabase |
-| Storage | Supabase Storage |
-| Auto-updates | electron-updater + GitHub Releases |
-| Packaging | electron-builder |
-| Frontend | Vanilla HTML / CSS / JS |
-
----
+| Renderer | Vanilla HTML, CSS, and JavaScript |
+| Backend, authentication, and database | Supabase |
+| Object storage | Supabase Storage |
+| Message encryption | Node.js `crypto`, RSA-OAEP, and AES-256-GCM |
+| Markdown | `marked` and `sanitize-html` |
+| Archive handling | `adm-zip` with application-level validation and limits |
+| Desktop updates | `electron-updater` and GitHub Releases |
+| Packaging | `electron-builder` |
+| Tests | Node.js built-in test runner |
 
 ## License
 

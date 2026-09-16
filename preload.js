@@ -2,8 +2,11 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('electronAPI', {
   selectFolder:    ()     => ipcRenderer.invoke('select-folder'),
+  getWindowerPath: ()     => ipcRenderer.invoke('get-windower-path'),
+  clearWindowerPath: ()   => ipcRenderer.invoke('clear-windower-path'),
   installAddon:    (data) => ipcRenderer.invoke('install-addon', data),
   checkAddon:      (data) => ipcRenderer.invoke('check-addon', data),
+  getAddonStatuses: (data) => ipcRenderer.invoke('get-addon-statuses', data),
   uninstallAddon:  (data) => ipcRenderer.invoke('uninstall-addon', data),
   loginUser:       (data) => ipcRenderer.invoke('login-user', data),
   registerUser:    (data) => ipcRenderer.invoke('register-user', data),
@@ -22,7 +25,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getSession:        ()       => ipcRenderer.invoke('get-session'),
   getAppVersion:     ()       => ipcRenderer.invoke('get-app-version'),
   checkForUpdates:   ()       => ipcRenderer.invoke('check-for-updates'),
-  onUpdateStatus:    (cb)     => ipcRenderer.on('update-status', (_e, data) => cb(data)),
+  onUpdateStatus:    (cb)     => {
+    const listener = (_e, data) => cb(data);
+    ipcRenderer.on('update-status', listener);
+    return () => ipcRenderer.removeListener('update-status', listener);
+  },
   getLogPath:        ()       => ipcRenderer.invoke('get-log-path'),
   showInFolder:         (p)      => ipcRenderer.invoke('show-in-folder', p),
   openExternal:         (url)    => ipcRenderer.invoke('open-external', url),

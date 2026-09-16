@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
   <meta charset="UTF-8">
   <title>FFXI Addon HUB</title>
   <style>
@@ -164,6 +165,14 @@
       background: rgba(60,179,113,.1); border: 1px solid rgba(60,179,113,.25);
       padding: 2px 7px; border-radius: 20px;
     }
+    .badge-update, .badge-modified, .badge-untracked {
+      display: inline-flex; align-items: center; gap: 3px;
+      font-size: 10px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: .6px; padding: 2px 7px; border-radius: 20px;
+    }
+    .badge-update { color: var(--accent); background: var(--accent-dim); border: 1px solid rgba(201,162,39,.35); }
+    .badge-modified { color: #e8a45c; background: rgba(232,164,92,.1); border: 1px solid rgba(232,164,92,.3); }
+    .badge-untracked { color: var(--text-sub); background: var(--bg-elevated); border: 1px solid var(--border); }
 
     /* ── Buttons ── */
     button { -webkit-app-region: no-drag; }
@@ -790,8 +799,9 @@
         <div class="vh">
           <div>
             <div class="vh-title">My Library</div>
-            <div class="vh-sub">Addons installed in your Windower directory</div>
+            <div class="vh-sub" id="library-summary">Addons installed in your Windower directory</div>
           </div>
+          <button class="btn btn-outline btn-sm" id="btn-check-addon-updates">Check for Updates</button>
         </div>
         <div class="addon-grid" id="library-grid">
           <div class="empty-state"><div class="empty-icon">◉</div>Set your Windower path to see installed addons.</div>
@@ -1315,7 +1325,7 @@
     const S = {
       user:    null,
       profile: null,
-      path:    localStorage.getItem('windowerPath') || '',
+      path:    '',
       addons:  [],
       openAddon: null,
       reviewRating: 5,
@@ -1323,6 +1333,7 @@
       activeTag: '',
       reportTarget: null, // { type, id, label }
       editingAddon: null, // addon object when editing, null when creating new
+      installStatuses: {},
     };
 
     // ────────────────────────────────────────────
@@ -1344,6 +1355,35 @@
       el.textContent = msg;
       document.body.appendChild(el);
       setTimeout(() => el.remove(), 3400);
+    }
+
+    function addonInstallPayload(addon) {
+      return {
+        downloadUrl: addon.download_url,
+        windowerPath: S.path,
+        addonName: addon.folder_name,
+        addonId: addon.id,
+        addonDisplayName: addon.name,
+        repositoryUrl: addon.repository_url || null,
+        version: addon.version || null,
+      };
+    }
+
+    function installStatusBadge(status) {
+      const version = status?.installedVersion ? ` v${esc(status.installedVersion)}` : '';
+      switch (status?.state) {
+        case 'update-available': return `<span class="badge-update">↑ Update available${status.latestVersion ? ` · ${esc(status.latestVersion)}` : ''}</span>`;
+        case 'modified': return `<span class="badge-modified">● Modified${version}</span>`;
+        case 'unknown-source': return '<span class="badge-untracked">? Untracked</span>';
+        case 'installed': return `<span class="badge-installed">✓ Installed${version}</span>`;
+        default: return '';
+      }
+    }
+
+    async function refreshInstallStatuses(addons = S.addons, forceRemote = false) {
+      if (!S.path || !addons?.length) { S.installStatuses = {}; return; }
+      const res = await window.electronAPI.getAddonStatuses({ windowerPath: S.path, addons, forceRemote });
+      S.installStatuses = res.success ? res.data : {};
     }
 
     function setAvatar(el, url, fallback) {
@@ -1419,7 +1459,8 @@
       if (el) window.electronAPI.openExternal(el.dataset.ext);
     });
     document.getElementById('btn-settings-browse').addEventListener('click', selectPath);
-    document.getElementById('btn-settings-clear').addEventListener('click', () => {
+    document.getElementById('btn-settings-clear').addEventListener('click', async () => {
+      await window.electronAPI.clearWindowerPath();
       S.path = '';
       localStorage.removeItem('windowerPath');
       updatePathBar();
@@ -1432,7 +1473,6 @@
       if (!res) return;
       if (res.error) { toast(res.error, true); return; }
       S.path = res.path;
-      localStorage.setItem('windowerPath', S.path);
       updatePathBar();
       loadAddons();
     }
@@ -1451,6 +1491,7 @@
         return;
       }
       S.addons = res.data;
+      await refreshInstallStatuses(S.addons);
       renderGrid(S.addons, grid);
     }
 
@@ -1515,29 +1556,20 @@
         return;
       }
 
-      // Build install-state map (parallel for speed)
-      const installed = {};
-      if (S.path) {
-        const checks = await Promise.all(
-          addons.map(a => window.electronAPI.checkAddon({ windowerPath: S.path, addonName: a.folder_name }))
-        );
-        addons.forEach((a, i) => { installed[a.id] = checks[i]; });
-      }
-
-      const visible = libraryOnly ? addons.filter(a => installed[a.id]) : addons;
+      const visible = libraryOnly ? addons.filter(a => S.installStatuses[a.id]?.installed) : addons;
       if (!visible.length) {
         container.innerHTML = '<div class="empty-state"><div class="empty-icon">◉</div>No addons installed yet. Browse to find some!</div>';
         return;
       }
 
       for (const addon of visible) {
-        const isInst = !!installed[addon.id];
-        const card = buildCard(addon, isInst);
+        const status = S.installStatuses[addon.id] || { state: 'not-installed', installed: false };
+        const card = buildCard(addon, status);
         container.appendChild(card);
       }
     }
 
-    function buildCard(addon, isInst) {
+    function buildCard(addon, installStatus) {
       const card = document.createElement('div');
       card.className = 'addon-card';
       const icon = ICONS[Math.abs(addon.name.charCodeAt(0)) % ICONS.length];
@@ -1565,26 +1597,27 @@
         <div class="card-footer">
           <div class="card-footer-left" style="display:flex;flex-direction:column;gap:3px;">
             <div style="display:flex;align-items:center;gap:4px;">${ratingHTML}</div>
-            ${isInst ? '<span class="badge-installed">✓ Installed</span>' : ''}
+            ${installStatusBadge(installStatus)}
             ${addon.status === 'pending' ? '<span class="badge-pending">⏳ Pending Review</span>' : ''}
           </div>
           <div class="card-actions">
             <button class="btn btn-ghost btn-sm js-details">Details</button>
-            ${S.path && addon.status !== 'pending' ? `<button class="btn ${isInst ? 'btn-success' : 'btn-primary'} btn-sm js-install">${isInst ? 'Update' : 'Install'}</button>` : ''}
+            ${S.path && addon.status !== 'pending' ? `<button class="btn ${installStatus.installed ? 'btn-success' : 'btn-primary'} btn-sm js-install">${installStatus.state === 'update-available' ? 'Update' : installStatus.installed ? 'Reinstall' : 'Install'}</button>` : ''}
           </div>
         </div>
       `;
 
-      card.addEventListener('click', () => openDetail(addon, isInst));
-      card.querySelector('.js-details').addEventListener('click', e => { e.stopPropagation(); openDetail(addon, isInst); });
+      card.addEventListener('click', () => openDetail(addon, installStatus));
+      card.querySelector('.js-details').addEventListener('click', e => { e.stopPropagation(); openDetail(addon, installStatus); });
 
       const installBtn = card.querySelector('.js-install');
       if (installBtn) {
         installBtn.addEventListener('click', async e => {
           e.stopPropagation();
+          if (installStatus.state === 'unknown-source' && !confirm(`"${addon.name}" was not installed by FFXI Addon HUB. Reinstall it from the catalog and begin tracking it?`)) return;
           installBtn.disabled = true; installBtn.textContent = 'Installing…';
-          const res = await window.electronAPI.installAddon({ downloadUrl: addon.download_url, windowerPath: S.path, addonName: addon.folder_name });
-          if (res.success) { toast(`${addon.name} installed!`); loadAddons(); }
+          const res = await window.electronAPI.installAddon(addonInstallPayload(addon));
+          if (res.success) { toast(`${addon.name} installed${res.installedVersion ? ` (v${res.installedVersion})` : ''}!`); loadAddons(); }
           else { toast(`Install failed: ${res.error}`, true); installBtn.disabled = false; installBtn.textContent = 'Install'; }
         });
       }
@@ -1595,21 +1628,44 @@
     // ────────────────────────────────────────────
     // LIBRARY
     // ────────────────────────────────────────────
-    async function renderLibrary() {
+    async function renderLibrary(forceRemote = false) {
       const grid = document.getElementById('library-grid');
       if (!S.path) {
         grid.innerHTML = '<div class="empty-state"><div class="empty-icon">◉</div>Set your Windower path first.</div>';
         return;
       }
       grid.innerHTML = '<div class="loading-state">Checking installed addons…</div>';
+      await refreshInstallStatuses(S.addons, forceRemote);
+      const statuses = Object.values(S.installStatuses);
+      const installedCount = statuses.filter(status => status.installed).length;
+      const updateCount = statuses.filter(status => status.updateAvailable).length;
+      const modifiedCount = statuses.filter(status => status.modified).length;
+      document.getElementById('library-summary').textContent = [
+        `${installedCount} managed or recognized addon${installedCount === 1 ? '' : 's'}`,
+        updateCount ? `${updateCount} update${updateCount === 1 ? '' : 's'} available` : '',
+        modifiedCount ? `${modifiedCount} modified` : '',
+      ].filter(Boolean).join(' · ');
       await renderGrid(S.addons, grid, true);
     }
+
+    document.getElementById('btn-check-addon-updates').addEventListener('click', async event => {
+      if (!S.path) { toast('Set your Windower path first.', true); return; }
+      const button = event.currentTarget;
+      button.disabled = true;
+      button.textContent = 'Checking…';
+      await renderLibrary(true);
+      const updates = Object.values(S.installStatuses).filter(status => status.updateAvailable).length;
+      toast(updates ? `${updates} addon update${updates === 1 ? '' : 's'} available.` : 'All tracked addons are current.');
+      button.disabled = false;
+      button.textContent = 'Check for Updates';
+    });
 
     // ────────────────────────────────────────────
     // ADDON DETAIL MODAL
     // ────────────────────────────────────────────
-    async function openDetail(addon, isInst) {
+    async function openDetail(addon, installStatus) {
       S.openAddon = addon;
+      const isInst = !!installStatus?.installed;
 
       document.getElementById('d-name').textContent = addon.name;
       document.getElementById('d-author').textContent = addon.author;
@@ -1618,7 +1674,7 @@
 
       const isPending = addon.status === 'pending';
       document.getElementById('d-badge').innerHTML = isInst
-        ? '<span class="badge-installed">✓ Installed</span>'
+        ? installStatusBadge(installStatus)
         : isPending ? '<span class="badge-pending">⏳ Pending Review</span>' : '';
 
       // Edit button — only visible to the submitter
@@ -1659,7 +1715,7 @@
 
       const instBtn   = document.getElementById('d-install-btn');
       const uninstBtn = document.getElementById('d-uninstall-btn');
-      instBtn.textContent = isInst ? 'Reinstall' : 'Install';
+      instBtn.textContent = installStatus?.state === 'update-available' ? 'Update' : isInst ? 'Reinstall' : 'Install';
       instBtn.disabled    = !S.path || isPending;
       instBtn.title       = isPending ? 'This addon is pending review and cannot be installed yet.' : '';
       instBtn.className   = `btn ${isInst ? 'btn-success' : 'btn-primary'}`;
@@ -1763,8 +1819,10 @@
       if (!S.openAddon || !S.path) return;
       const btn = document.getElementById('d-install-btn');
       btn.disabled = true; btn.textContent = 'Installing…';
-      const res = await window.electronAPI.installAddon({ downloadUrl: S.openAddon.download_url, windowerPath: S.path, addonName: S.openAddon.folder_name });
-      if (res.success) { toast(`${S.openAddon.name} installed!`); document.getElementById('detail-overlay').classList.add('hidden'); loadAddons(); }
+      const status = S.installStatuses[S.openAddon.id];
+      if (status?.state === 'unknown-source' && !confirm(`"${S.openAddon.name}" was not installed by FFXI Addon HUB. Reinstall it from the catalog and begin tracking it?`)) { btn.disabled = false; btn.textContent = 'Reinstall'; return; }
+      const res = await window.electronAPI.installAddon(addonInstallPayload(S.openAddon));
+      if (res.success) { toast(`${S.openAddon.name} installed${res.installedVersion ? ` (v${res.installedVersion})` : ''}!`); document.getElementById('detail-overlay').classList.add('hidden'); loadAddons(); }
       else { toast(`Install failed: ${res.error}`, true); btn.disabled = false; btn.textContent = 'Install'; }
     });
 
@@ -3767,11 +3825,7 @@
       for (const item of toInstall) {
         stat.textContent = `Installing ${item.addon.name}… (${installed + failed + 1}/${toInstall.length})`;
         stat.className = 'fstatus';
-        const res = await window.electronAPI.installAddon({
-          downloadUrl: item.addon.download_url,
-          windowerPath: S.path,
-          addonName: item.addon.folder_name,
-        });
+        const res = await window.electronAPI.installAddon(addonInstallPayload(item.addon));
         if (res.success) installed++; else failed++;
       }
 
@@ -4124,7 +4178,7 @@
         const card = e.target.closest('[data-jump-addon]');
         if (card) {
           const addon = S.addons.find(a => a.id === card.dataset.jumpAddon);
-          if (addon) { document.getElementById('user-profile-overlay').classList.add('hidden'); openDetail(addon, false); }
+          if (addon) { document.getElementById('user-profile-overlay').classList.add('hidden'); openDetail(addon, S.installStatuses[addon.id]); }
         }
       });
     }
@@ -4336,23 +4390,22 @@
       if (res.success) await onLogin(res, false); // silent — no welcome toast
     }
 
-    updatePathBar();
-    loadAddons();
-    checkExistingSession();
-    checkWhatsNew();
-
-    // Try to auto-detect Windower path if none is saved
-    if (!S.path) {
-      window.electronAPI.autoDetectWindower().then(result => {
-        if (result.found && !S.path) {
+    async function initializeApp() {
+      S.path = await window.electronAPI.getWindowerPath() || '';
+      localStorage.removeItem('windowerPath'); // Path authority now belongs to the main process.
+      if (!S.path) {
+        const result = await window.electronAPI.autoDetectWindower();
+        if (result.found) {
           S.path = result.path;
-          localStorage.setItem('windowerPath', S.path);
-          updatePathBar();
-          loadAddons();
           toast(`Windower detected at ${result.path}`);
         }
-      });
+      }
+      updatePathBar();
+      loadAddons();
+      checkExistingSession();
+      checkWhatsNew();
     }
+    initializeApp();
   </script>
 </body>
 </html>

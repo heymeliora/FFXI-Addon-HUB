@@ -1,13 +1,16 @@
 // In development .env is loaded; in a packaged build config.js is used.
 try { require('dotenv').config(); } catch {}
 
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage } = require('electron');
 const path   = require('path');
 const fs     = require('fs');
 const crypto = require('crypto');
-const AdmZip = require('adm-zip');
 const { autoUpdater } = require('electron-updater');
 const { createClient } = require('@supabase/supabase-js');
+const { installArchive } = require('./archive-service');
+const { InstalledAddonService } = require('./installed-addon-service');
+const { renderSafeMarkdown } = require('./markdown-service');
+const { assertSafePathSegment, resolveWithin, validateHttpUrl, validateIpcSender } = require('./security');
 
 // ==========================================
 // E2EE CRYPTO HELPERS
@@ -18,13 +21,23 @@ function getKeyPath(userId) {
   return path.join(app.getPath('userData'), 'keys', `${userId}.json`);
 }
 function loadLocalKeys(userId) {
-  try { return JSON.parse(fs.readFileSync(getKeyPath(userId), 'utf8')); }
+  try {
+    const parsed = JSON.parse(fs.readFileSync(getKeyPath(userId), 'utf8'));
+    if (parsed.encrypted) {
+      return JSON.parse(safeStorage.decryptString(Buffer.from(parsed.value, 'base64')));
+    }
+    if (!safeStorage.isEncryptionAvailable()) return null;
+    saveLocalKeys(userId, parsed); // Migrate legacy plaintext keys.
+    return parsed;
+  }
   catch { return null; }
 }
 function saveLocalKeys(userId, keys) {
+  if (!safeStorage.isEncryptionAvailable()) throw new Error('OS credential encryption is required for messaging.');
   const p = getKeyPath(userId);
   fs.mkdirSync(path.dirname(p), { recursive: true });
-  fs.writeFileSync(p, JSON.stringify(keys), { mode: 0o600 }); // owner-only permissions
+  const value = safeStorage.encryptString(JSON.stringify(keys)).toString('base64');
+  fs.writeFileSync(p, JSON.stringify({ encrypted: true, value }), { mode: 0o600 });
 }
 
 // ── RSA-OAEP: wraps/unwraps the per-conversation AES key ──
@@ -78,12 +91,13 @@ async function getOrCreateConvKey(myId, partnerId) {
   const iAmUser1 = (myId === u1);
 
   // Try to fetch an existing conversation key
-  const { data: existing } = await supabase
+  const { data: existing, error: existingError } = await supabase
     .from('conversation_keys')
     .select('key_for_user1, key_for_user2')
     .eq('user1_id', u1)
     .eq('user2_id', u2)
     .maybeSingle();
+  if (existingError) throw existingError;
 
   if (existing) {
     const encForMe = iAmUser1 ? existing.key_for_user1 : existing.key_for_user2;
@@ -93,11 +107,12 @@ async function getOrCreateConvKey(myId, partnerId) {
   }
 
   // No key exists yet — create one
-  const { data: partnerProfile } = await supabase
+  const { data: partnerProfile, error: partnerError } = await supabase
     .from('profiles')
     .select('public_key')
     .eq('id', partnerId)
     .maybeSingle();
+  if (partnerError) throw partnerError;
 
   if (!partnerProfile?.public_key) {
     throw new Error('The other user has not set up encryption yet. Ask them to log in once.');
@@ -107,12 +122,29 @@ async function getOrCreateConvKey(myId, partnerId) {
   const myPubKey     = myKeys.publicKey;
   const theirPubKey  = partnerProfile.public_key;
 
-  await supabase.from('conversation_keys').insert({
+  const { error: insertError } = await supabase.from('conversation_keys').insert({
     user1_id:      u1,
     user2_id:      u2,
     key_for_user1: rsaEncrypt(iAmUser1 ? myPubKey : theirPubKey, aesKey),
     key_for_user2: rsaEncrypt(iAmUser1 ? theirPubKey : myPubKey, aesKey),
   });
+
+  if (insertError) {
+    // Another device may have created the conversation between our read and insert.
+    if (insertError.code === '23505') {
+      const { data: raced, error: racedError } = await supabase
+        .from('conversation_keys')
+        .select('key_for_user1, key_for_user2')
+        .eq('user1_id', u1)
+        .eq('user2_id', u2)
+        .single();
+      if (racedError) throw racedError;
+      const racedKey = rsaDecrypt(myKeys.privateKey, iAmUser1 ? raced.key_for_user1 : raced.key_for_user2);
+      convKeyCache.set(cacheK, racedKey);
+      return racedKey;
+    }
+    throw insertError;
+  }
 
   convKeyCache.set(cacheK, aesKey);
   return aesKey;
@@ -123,6 +155,20 @@ async function getOrCreateConvKey(myId, partnerId) {
 // ==========================================
 const { supabaseUrl, supabaseKey } = require('./config');
 const supabase = createClient(supabaseUrl, supabaseKey);
+
+async function requireUser(expectedId) {
+  const { data, error } = await supabase.auth.getUser();
+  if (error || !data.user) throw new Error('Authentication required.');
+  if (expectedId && data.user.id !== expectedId) throw new Error('Authenticated user does not match the requested operation.');
+  return data.user;
+}
+
+async function requireAdmin() {
+  const user = await requireUser();
+  const { data, error } = await supabase.from('profiles').select('is_admin').eq('id', user.id).single();
+  if (error || data?.is_admin !== true) throw new Error('Administrator access required.');
+  return user;
+}
 
 // ==========================================
 // SESSION PERSISTENCE
@@ -137,10 +183,17 @@ function saveSession(session) {
   try {
     const p = getSessionPath();
     fs.mkdirSync(path.dirname(p), { recursive: true });
-    fs.writeFileSync(p, JSON.stringify({
+    const serialized = JSON.stringify({
       access_token:  session.access_token,
       refresh_token: session.refresh_token
-    }));
+    });
+    if (!safeStorage.isEncryptionAvailable()) {
+      clearSession();
+      console.warn('OS credential encryption is unavailable; session will not persist.');
+      return;
+    }
+    const stored = JSON.stringify({ encrypted: true, value: safeStorage.encryptString(serialized).toString('base64') });
+    fs.writeFileSync(p, stored, { mode: 0o600 });
   } catch (e) { console.error('saveSession failed:', e.message); }
 }
 
@@ -149,7 +202,14 @@ function clearSession() {
 }
 
 function loadSession() {
-  try { return JSON.parse(fs.readFileSync(getSessionPath(), 'utf8')); }
+  try {
+    const parsed = JSON.parse(fs.readFileSync(getSessionPath(), 'utf8'));
+    if (!parsed.encrypted) {
+      if (!safeStorage.isEncryptionAvailable()) return null;
+      return parsed; // Migrates legacy plaintext on the next refresh.
+    }
+    return JSON.parse(safeStorage.decryptString(Buffer.from(parsed.value, 'base64')));
+  }
   catch { return null; }
 }
 
@@ -157,6 +217,14 @@ function loadSession() {
 // WINDOW CREATION & APP LIFECYCLE
 // ==========================================
 let mainWindow = null;
+let installedAddonService = null;
+
+function getInstalledAddonService() {
+  if (!installedAddonService) {
+    installedAddonService = new InstalledAddonService(path.join(app.getPath('userData'), 'installed-addons.json'));
+  }
+  return installedAddonService;
+}
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -173,8 +241,15 @@ function createWindow() {
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
     }
+  });
+
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (url !== mainWindow.webContents.getURL()) event.preventDefault();
   });
 
   mainWindow.loadFile('index.html');
@@ -249,8 +324,50 @@ app.on('window-all-closed', () => {
 // FILE SYSTEM & ADDON HANDLERS
 // ==========================================
 
+function getPreferencesPath() {
+  return path.join(app.getPath('userData'), 'preferences.json');
+}
+
+function getConfiguredWindowerPath() {
+  try {
+    const configured = JSON.parse(fs.readFileSync(getPreferencesPath(), 'utf8')).windowerPath;
+    if (typeof configured === 'string' && path.isAbsolute(configured) && fs.existsSync(path.join(configured, 'addons'))) {
+      return path.resolve(configured);
+    }
+  } catch {}
+  return null;
+}
+
+function saveConfiguredWindowerPath(windowerPath) {
+  const preferencesPath = getPreferencesPath();
+  fs.mkdirSync(path.dirname(preferencesPath), { recursive: true });
+  fs.writeFileSync(preferencesPath, JSON.stringify({ windowerPath }), { mode: 0o600 });
+}
+
+function requireConfiguredWindowerPath(requestedPath) {
+  const configured = getConfiguredWindowerPath();
+  if (!configured) throw new Error('Select a Windower folder in Settings first.');
+  const normalize = value => process.platform === 'win32' ? value.toLowerCase() : value;
+  if (requestedPath && normalize(path.resolve(requestedPath)) !== normalize(configured)) {
+    throw new Error('Windower path does not match the configured folder.');
+  }
+  return configured;
+}
+
+ipcMain.handle('get-windower-path', event => {
+  validateIpcSender(event, mainWindow);
+  return getConfiguredWindowerPath();
+});
+
+ipcMain.handle('clear-windower-path', event => {
+  validateIpcSender(event, mainWindow);
+  try { fs.unlinkSync(getPreferencesPath()); } catch {}
+  return { success: true };
+});
+
 // Select Folder with validation and write-permission check
-ipcMain.handle('select-folder', async () => {
+ipcMain.handle('select-folder', async event => {
+  validateIpcSender(event, mainWindow);
   const result = await dialog.showOpenDialog({
     properties: ['openDirectory'],
     title: 'Select your Windower folder',
@@ -281,39 +398,39 @@ ipcMain.handle('select-folder', async () => {
     };
   }
 
+  saveConfiguredWindowerPath(folderPath);
   return { path: folderPath };
 });
 
 // Install Addon
-ipcMain.handle('install-addon', async (event, { downloadUrl, windowerPath, addonName }) => {
+ipcMain.handle('install-addon', async (event, {
+  downloadUrl, windowerPath, addonName, addonId, addonDisplayName, repositoryUrl, version,
+}) => {
   try {
-    const addonsDirectory = path.join(windowerPath, 'addons');
-    
-    if (!fs.existsSync(addonsDirectory)) {
-      fs.mkdirSync(addonsDirectory, { recursive: true });
+    validateIpcSender(event, mainWindow);
+    const configuredPath = requireConfiguredWindowerPath(windowerPath);
+    const addonsDirectory = path.join(configuredPath, 'addons');
+    const result = await installArchive({ downloadUrl, addonsDirectory, addonName });
+    let metadataWarning = null;
+    try {
+      await getInstalledAddonService().recordInstall({
+        windowerPath: configuredPath,
+        addon: {
+          id: addonId,
+          name: addonDisplayName,
+          folderName: addonName,
+          downloadUrl,
+          repositoryUrl,
+          version,
+        },
+        result,
+      });
+    } catch (metadataError) {
+      console.error('Failed to record addon installation metadata:', metadataError);
+      metadataWarning = 'Installed, but version metadata could not be saved.';
     }
 
-    const response = await fetch(downloadUrl);
-    if (!response.ok) throw new Error(`Failed to download: ${response.statusText}`);
-    
-    const arrayBuffer = await response.arrayBuffer();
-    const buffer = Buffer.from(arrayBuffer);
-
-    const zip = new AdmZip(buffer);
-    const zipEntries = zip.getEntries();
-    const rootFolder = zipEntries[0].entryName.split('/')[0];
-
-    zipEntries.forEach((entry) => {
-      if (!entry.isDirectory) {
-        const relativePath = entry.entryName.substring(rootFolder.length + 1);
-        const targetPath = path.join(addonsDirectory, addonName, relativePath);
-        
-        fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-        fs.writeFileSync(targetPath, entry.getData());
-      }
-    });
-
-    return { success: true };
+    return { success: true, metadataWarning, installedVersion: result.detectedVersion };
   } catch (error) {
     console.error("Installation failed:", error);
     const isPermission = error.code === 'EACCES' || error.code === 'EPERM';
@@ -328,18 +445,25 @@ ipcMain.handle('install-addon', async (event, { downloadUrl, windowerPath, addon
 
 // Check if Addon exists
 ipcMain.handle('check-addon', (event, { windowerPath, addonName }) => {
-  if (!windowerPath) return false;
-  const targetPath = path.join(windowerPath, 'addons', addonName);
-  return fs.existsSync(targetPath);
+  try {
+    validateIpcSender(event, mainWindow);
+    const configuredPath = requireConfiguredWindowerPath(windowerPath);
+    assertSafePathSegment(addonName, 'addon folder name');
+    return fs.existsSync(resolveWithin(path.join(configuredPath, 'addons'), addonName));
+  } catch { return false; }
 });
 
 // Uninstall Addon
 ipcMain.handle('uninstall-addon', async (event, { windowerPath, addonName }) => {
   try {
-    const targetPath = path.join(windowerPath, 'addons', addonName);
+    validateIpcSender(event, mainWindow);
+    const configuredPath = requireConfiguredWindowerPath(windowerPath);
+    assertSafePathSegment(addonName, 'addon folder name');
+    const targetPath = resolveWithin(path.join(configuredPath, 'addons'), addonName);
     if (fs.existsSync(targetPath)) {
-      fs.rmSync(targetPath, { recursive: true, force: true });
+      await fs.promises.rm(targetPath, { recursive: true, force: true });
     }
+    await getInstalledAddonService().removeInstall(configuredPath, addonName);
     return { success: true };
   } catch (error) {
     console.error("Uninstall failed:", error);
@@ -392,11 +516,39 @@ ipcMain.handle('login-user', async (event, { email, password }) => {
 ipcMain.handle('get-app-version', () => app.getVersion());
 
 // Open URL in the system browser
-ipcMain.handle('open-external', (_event, url) => shell.openExternal(url));
+ipcMain.handle('open-external', (event, url) => {
+  validateIpcSender(event, mainWindow);
+  return shell.openExternal(validateHttpUrl(url).href);
+});
+
+ipcMain.handle('get-addon-statuses', async (event, { windowerPath, addons, forceRemote = false }) => {
+  try {
+    validateIpcSender(event, mainWindow);
+    const configuredPath = requireConfiguredWindowerPath(windowerPath);
+    if (!Array.isArray(addons) || addons.length > 1000) throw new Error('Invalid addon list.');
+    const safeAddons = addons.map(addon => ({
+      id: String(addon.id || '').slice(0, 128),
+      folder_name: assertSafePathSegment(addon.folder_name, 'addon folder name'),
+      download_url: String(addon.download_url || '').slice(0, 2048),
+      repository_url: addon.repository_url ? String(addon.repository_url).slice(0, 2048) : null,
+      version: addon.version ? String(addon.version).slice(0, 64) : null,
+    }));
+    const data = await getInstalledAddonService().getStatuses({
+      windowerPath: configuredPath,
+      addons: safeAddons,
+      forceRemote: forceRemote === true,
+    });
+    return { success: true, data };
+  } catch (error) {
+    console.error('Failed to inspect addon installations:', error);
+    return { success: false, error: error.message, data: {} };
+  }
+});
 
 // Check if the current user is an admin
 ipcMain.handle('check-is-admin', async (_event, userId) => {
   try {
+    await requireUser(userId);
     const { data } = await supabase
       .from('profiles')
       .select('is_admin')
@@ -409,6 +561,7 @@ ipcMain.handle('check-is-admin', async (_event, userId) => {
 // Get all pending addon submissions (admin only — DB enforces via RLS)
 ipcMain.handle('get-pending-submissions', async () => {
   try {
+    await requireAdmin();
     const { data: addons, error } = await supabase
       .from('addons')
       .select('*')
@@ -432,6 +585,8 @@ ipcMain.handle('get-pending-submissions', async () => {
 // Approve or reject a submission
 ipcMain.handle('moderate-addon', async (_event, { addonId, status }) => {
   try {
+    await requireAdmin();
+    if (!['approved', 'rejected'].includes(status)) throw new Error('Invalid moderation status.');
     const { error } = await supabase
       .from('addons')
       .update({ status })
@@ -476,13 +631,10 @@ ipcMain.handle('check-for-updates', async () => {
 // Fetch and render README from a GitHub repository
 ipcMain.handle('fetch-addon-readme', async (_event, { repositoryUrl }) => {
   try {
-    if (!repositoryUrl?.includes('github.com')) return { success: false };
-    const match = repositoryUrl.match(/github\.com\/([^\/\s]+)\/([^\/\s#?]+)/);
-    if (!match) return { success: false };
-
-    const [, owner, repo] = match;
-    const { marked } = require('marked');
-
+    const repoUrl = validateHttpUrl(repositoryUrl, { hosts: ['github.com', 'www.github.com'] });
+    const [owner, rawRepo] = repoUrl.pathname.split('/').filter(Boolean);
+    const repo = rawRepo?.replace(/\.git$/, '');
+    if (!owner || !repo || !/^[\w.-]+$/.test(owner) || !/^[\w.-]+$/.test(repo)) return { success: false };
     // Try default branch candidates
     for (const branch of ['master', 'main', 'develop']) {
       try {
@@ -490,8 +642,10 @@ ipcMain.handle('fetch-addon-readme', async (_event, { repositoryUrl }) => {
           `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/README.md`
         );
         if (!res.ok) continue;
-        const text = await res.text();
-        const html  = marked.parse(text);
+        const bytes = Buffer.from(await res.arrayBuffer());
+        if (bytes.length > 2 * 1024 * 1024) return { success: false, reason: 'README is too large' };
+        const text = bytes.toString('utf8');
+        const html = renderSafeMarkdown(text);
         return { success: true, html };
       } catch {}
     }
@@ -507,6 +661,7 @@ const MAX_ADDON_ZIP_SIZE = 50 * 1024 * 1024; // 50 MB
 
 ipcMain.handle('upload-addon-zip', async (_event, userId) => {
   try {
+    await requireUser(userId);
     const result = await dialog.showOpenDialog({
       title: 'Select Addon Zip File',
       properties: ['openFile'],
@@ -550,6 +705,7 @@ ipcMain.handle('upload-addon-zip', async (_event, userId) => {
 // Update tags on an addon (admin only — RLS enforces)
 ipcMain.handle('update-addon-tags', async (_event, { addonId, tags }) => {
   try {
+    await requireAdmin();
     const { error } = await supabase.from('addons').update({ tags }).eq('id', addonId);
     if (error) throw error;
     return { success: true };
@@ -559,7 +715,8 @@ ipcMain.handle('update-addon-tags', async (_event, { addonId, tags }) => {
 });
 
 // Auto-detect common Windower installation paths
-ipcMain.handle('auto-detect-windower', async () => {
+ipcMain.handle('auto-detect-windower', async event => {
+  validateIpcSender(event, mainWindow);
   const candidates = [
     'C:\\Windower',
     'C:\\Windower4',
@@ -571,7 +728,10 @@ ipcMain.handle('auto-detect-windower', async () => {
   ];
   for (const p of candidates) {
     try {
-      if (fs.existsSync(p) && fs.existsSync(path.join(p, 'addons'))) return { found: true, path: p };
+      if (fs.existsSync(p) && fs.existsSync(path.join(p, 'addons'))) {
+        saveConfiguredWindowerPath(p);
+        return { found: true, path: p };
+      }
     } catch {}
   }
   return { found: false };
@@ -606,8 +766,12 @@ ipcMain.handle('get-user-reviews', async (_event, userId) => {
 // Update own review
 ipcMain.handle('update-review', async (_event, { reviewId, rating, reviewText }) => {
   try {
+    await requireUser();
+    const parsedRating = Number.parseInt(rating, 10);
+    if (!Number.isInteger(parsedRating) || parsedRating < 1 || parsedRating > 5) throw new Error('Rating must be between 1 and 5.');
+    if (typeof reviewText !== 'string' || reviewText.length > 5000) throw new Error('Review is too long.');
     const { error } = await supabase.from('reviews')
-      .update({ rating: parseInt(rating), review_text: reviewText }).eq('id', reviewId);
+      .update({ rating: parsedRating, review_text: reviewText }).eq('id', reviewId);
     if (error) throw error;
     return { success: true };
   } catch (error) { return { success: false, error: error.message }; }
@@ -616,6 +780,7 @@ ipcMain.handle('update-review', async (_event, { reviewId, rating, reviewText })
 // Delete own review
 ipcMain.handle('delete-review', async (_event, reviewId) => {
   try {
+    await requireUser();
     const { error } = await supabase.from('reviews').delete().eq('id', reviewId);
     if (error) throw error;
     return { success: true };
@@ -625,6 +790,7 @@ ipcMain.handle('delete-review', async (_event, reviewId) => {
 // Admin: aggregate stats
 ipcMain.handle('get-admin-stats', async () => {
   try {
+    await requireAdmin();
     const [users, addons, reviews, pending, reports] = await Promise.all([
       supabase.from('profiles').select('*', { count: 'exact', head: true }),
       supabase.from('addons').select('*', { count: 'exact', head: true }).eq('status', 'approved'),
@@ -640,6 +806,7 @@ ipcMain.handle('get-admin-stats', async () => {
 // Fetch pending reports with reporter profile and target content
 ipcMain.handle('get-reports', async () => {
   try {
+    await requireAdmin();
     const { data: reports, error } = await supabase
       .from('reports').select('*').eq('status', 'pending')
       .order('created_at', { ascending: true });
@@ -691,6 +858,12 @@ ipcMain.handle('get-reports', async () => {
 // Resolve a report — optionally take action on the reported content
 ipcMain.handle('resolve-report', async (_event, { reportId, status, action, targetType, targetId }) => {
   try {
+    await requireAdmin();
+    if (status !== 'resolved' || !['dismissed', 'hide_addon', 'hide_pack', 'delete_review'].includes(action)) {
+      throw new Error('Invalid report action.');
+    }
+    const expectedType = { hide_addon: 'addon', hide_pack: 'pack', delete_review: 'review' }[action];
+    if (expectedType && targetType !== expectedType) throw new Error('Report action does not match its target.');
     // Mark the report resolved
     const { error: re } = await supabase.from('reports').update({
       status, action_taken: action, resolved_at: new Date().toISOString()
@@ -716,6 +889,7 @@ ipcMain.handle('resolve-report', async (_event, { reportId, status, action, targ
 // Submit a report
 ipcMain.handle('submit-report', async (_event, { reporterId, targetType, targetId, reason }) => {
   try {
+    await requireUser(reporterId);
     const { error } = await supabase.from('reports')
       .insert({ reporter_id: reporterId, target_type: targetType, target_id: targetId, reason });
     if (error) throw error;
@@ -766,7 +940,7 @@ ipcMain.handle('get-pack-detail', async (_event, packId) => {
     const addonIds = (items || []).map(i => i.addon_id);
     const { data: addons } = addonIds.length
       ? await supabase.from('addons')
-          .select('id, name, author, description, folder_name, download_url, tags, reviews(rating)')
+          .select('id, name, author, description, folder_name, download_url, repository_url, tags, reviews(rating)')
           .in('id', addonIds)
       : { data: [] };
     const addonMap = Object.fromEntries((addons || []).map(a => [a.id, a]));
@@ -783,6 +957,7 @@ ipcMain.handle('get-pack-detail', async (_event, packId) => {
 
 ipcMain.handle('create-pack', async (_event, { name, description, tags, authorId, items }) => {
   try {
+    await requireUser(authorId);
     const { data: pack, error: pe } = await supabase
       .from('addon_packs')
       .insert({ name, description, tags: tags || [], author_id: authorId, status: 'pending' })
@@ -804,6 +979,7 @@ ipcMain.handle('create-pack', async (_event, { name, description, tags, authorId
 
 ipcMain.handle('delete-pack', async (_event, packId) => {
   try {
+    await requireUser();
     const { error } = await supabase.from('addon_packs').delete().eq('id', packId);
     if (error) throw error;
     return { success: true };
@@ -817,6 +993,7 @@ ipcMain.handle('delete-pack', async (_event, packId) => {
 // Get all friendship data for a user in one call
 ipcMain.handle('get-friends-data', async (event, userId) => {
   try {
+    await requireUser(userId);
     const { data: rows, error } = await supabase
       .from('friendships')
       .select('*')
@@ -848,6 +1025,7 @@ ipcMain.handle('get-friends-data', async (event, userId) => {
 // Send a friend request
 ipcMain.handle('send-friend-request', async (event, { requesterId, addresseeId }) => {
   try {
+    await requireUser(requesterId);
     const { error } = await supabase
       .from('friendships')
       .insert({ requester_id: requesterId, addressee_id: addresseeId, status: 'pending' });
@@ -862,6 +1040,8 @@ ipcMain.handle('send-friend-request', async (event, { requesterId, addresseeId }
 // Accept or decline a friend request
 ipcMain.handle('respond-friend-request', async (event, { friendshipId, status }) => {
   try {
+    await requireUser();
+    if (!['accepted', 'declined'].includes(status)) throw new Error('Invalid friend-request status.');
     const { error } = await supabase
       .from('friendships')
       .update({ status })
@@ -877,6 +1057,7 @@ ipcMain.handle('respond-friend-request', async (event, { friendshipId, status })
 // Remove a friend or cancel/decline a request
 ipcMain.handle('remove-friend', async (event, friendshipId) => {
   try {
+    await requireUser();
     const { error } = await supabase
       .from('friendships')
       .delete()
@@ -892,6 +1073,8 @@ ipcMain.handle('remove-friend', async (event, friendshipId) => {
 // Bulk-insert addons from GitHub importer (auto-approved — verified GitHub source)
 ipcMain.handle('bulk-submit-addons', async (event, addons) => {
   try {
+    const user = await requireUser();
+    addons = addons.map(addon => ({ ...addon, submitted_by: user.id }));
     const withStatus = addons.map(a => ({ ...a, status: 'approved' }));
     const { error } = await supabase.from('addons').insert(withStatus);
     if (error) throw error;
@@ -905,6 +1088,7 @@ ipcMain.handle('bulk-submit-addons', async (event, addons) => {
 // Submit a new Addon (goes to pending — requires moderation approval)
 ipcMain.handle('submit-addon', async (event, { name, author, description, folder_name, download_url, repository_url, screenshots, tags, submittedBy }) => {
   try {
+    await requireUser(submittedBy);
     const { error } = await supabase
       .from('addons')
       .insert({
@@ -925,6 +1109,7 @@ ipcMain.handle('submit-addon', async (event, { name, author, description, folder
 
 ipcMain.handle('get-my-addons', async (event, userId) => {
   try {
+    await requireUser(userId);
     const { data, error } = await supabase
       .from('addons')
       .select('*')
@@ -939,6 +1124,7 @@ ipcMain.handle('get-my-addons', async (event, userId) => {
 
 ipcMain.handle('update-addon', async (event, { addonId, name, author, description, folder_name, download_url, repository_url, screenshots, tags }) => {
   try {
+    await requireUser();
     const { error } = await supabase
       .from('addons')
       .update({
@@ -988,10 +1174,14 @@ ipcMain.handle('get-review-count', async (event, userId) => {
 // Submit a Review
 ipcMain.handle('submit-review', async (event, { addonId, userId, rating, reviewText }) => {
   try {
+    await requireUser(userId);
+    const parsedRating = Number.parseInt(rating, 10);
+    if (!Number.isInteger(parsedRating) || parsedRating < 1 || parsedRating > 5) throw new Error('Rating must be between 1 and 5.');
+    if (typeof reviewText !== 'string' || reviewText.length > 5000) throw new Error('Review is too long.');
     const { error } = await supabase.from('reviews').insert({
       addon_id: addonId,
       user_id: userId,
-      rating: parseInt(rating),
+      rating: parsedRating,
       review_text: reviewText
     });
     if (error) throw error;
@@ -1005,6 +1195,7 @@ ipcMain.handle('submit-review', async (event, { addonId, userId, rating, reviewT
 // Fetch User Profile
 ipcMain.handle('get-profile', async (event, userId) => {
   try {
+    await requireUser(userId);
     const { data, error } = await supabase
       .from('profiles')
       .select('*')
@@ -1022,6 +1213,7 @@ ipcMain.handle('get-profile', async (event, userId) => {
 // Update User Profile (upsert creates the row if it doesn't exist yet)
 ipcMain.handle('update-profile', async (event, { userId, username, avatar_url, bio, notes }) => {
   try {
+    await requireUser(userId);
     const { error } = await supabase
       .from('profiles')
       .upsert({ id: userId, username, avatar_url, bio, notes });
@@ -1066,6 +1258,7 @@ ipcMain.handle('get-reviews', async (event, addonId) => {
 // Upload Avatar to Supabase Storage
 ipcMain.handle('upload-screenshot', async (event, { userId, slot }) => {
   try {
+    await requireUser(userId);
     const result = await dialog.showOpenDialog({
       properties: ['openFile'],
       filters: [{ name: 'Images', extensions: ['jpg', 'jpeg', 'png', 'gif', 'webp'] }]
@@ -1100,6 +1293,7 @@ ipcMain.handle('upload-screenshot', async (event, { userId, slot }) => {
 
 ipcMain.handle('delete-my-addon', async (event, { addonId, userId }) => {
   try {
+    await requireUser(userId);
     const { error } = await supabase
       .from('addons')
       .delete()
@@ -1114,6 +1308,7 @@ ipcMain.handle('delete-my-addon', async (event, { addonId, userId }) => {
 
 ipcMain.handle('upload-avatar', async (event, userId) => {
   try {
+    await requireUser(userId);
     const result = await dialog.showOpenDialog({
       properties: ['openFile'],
       filters: [{ name: 'Images', extensions: ['jpg', 'jpeg', 'png', 'gif', 'webp'] }]
@@ -1149,6 +1344,7 @@ ipcMain.handle('upload-avatar', async (event, userId) => {
 // Get Conversations for a user (grouped by partner, most recent first)
 ipcMain.handle('get-conversations', async (event, userId) => {
   try {
+    await requireUser(userId);
     // Step 1: fetch messages
     const { data: messages, error } = await supabase
       .from('messages')
@@ -1180,7 +1376,20 @@ ipcMain.handle('get-conversations', async (event, userId) => {
       }
     }
 
-    return { success: true, data: Array.from(convMap.values()) };
+    const conversations = Array.from(convMap.values());
+    await Promise.all(conversations.map(async conv => {
+      if (!conv.lastMessage.content?.startsWith('enc:')) return;
+      try {
+        const key = await getOrCreateConvKey(userId, conv.partnerId);
+        conv.lastMessage = {
+          ...conv.lastMessage,
+          content: aesDecrypt(key, conv.lastMessage.content.slice(4)),
+        };
+      } catch {
+        conv.lastMessage = { ...conv.lastMessage, content: '[Encrypted message]' };
+      }
+    }));
+    return { success: true, data: conversations };
   } catch (error) {
     console.error('get-conversations error:', error.message);
     return { success: false, error: error.message };
@@ -1190,6 +1399,7 @@ ipcMain.handle('get-conversations', async (event, userId) => {
 // Get Messages between two users (decrypt content before returning)
 ipcMain.handle('get-messages', async (event, { userId, partnerId }) => {
   try {
+    await requireUser(userId);
     const { data, error } = await supabase
       .from('messages')
       .select('id, content, created_at, read, sender_id')
@@ -1224,14 +1434,22 @@ ipcMain.handle('get-messages', async (event, { userId, partnerId }) => {
 // Ensure user has an RSA keypair — generate locally if missing, sync public key to DB
 ipcMain.handle('ensure-keypair', async (event, userId) => {
   try {
+    await requireUser(userId);
     let keys = loadLocalKeys(userId);
+    const { data: profile } = await supabase.from('profiles').select('public_key').eq('id', userId).maybeSingle();
     if (!keys) {
+      if (profile?.public_key) {
+        throw new Error('Encryption keys already exist on another device. Multi-device key transfer is not yet supported.');
+      }
       keys = crypto.generateKeyPairSync('rsa', {
         modulusLength: 2048,
         publicKeyEncoding:  { type: 'spki',   format: 'pem' },
         privateKeyEncoding: { type: 'pkcs8',  format: 'pem' },
       });
       saveLocalKeys(userId, keys);
+    }
+    if (profile?.public_key && profile.public_key !== keys.publicKey) {
+      throw new Error('The local encryption key does not match this account.');
     }
     // Always push the public key to the profile (idempotent)
     const { error } = await supabase
@@ -1248,6 +1466,8 @@ ipcMain.handle('ensure-keypair', async (event, userId) => {
 // Send a Message (content encrypted with AES-256-GCM before storage)
 ipcMain.handle('send-message', async (event, { senderId, receiverId, content }) => {
   try {
+    await requireUser(senderId);
+    if (typeof content !== 'string' || !content.trim() || content.length > 10_000) throw new Error('Message must be between 1 and 10,000 characters.');
     const aesKey    = await getOrCreateConvKey(senderId, receiverId);
     const encrypted = 'enc:' + aesEncrypt(aesKey, content);
     const { error } = await supabase
@@ -1264,6 +1484,7 @@ ipcMain.handle('send-message', async (event, { senderId, receiverId, content }) 
 // Search Users by username (for starting new conversations)
 ipcMain.handle('search-users', async (event, { query, currentUserId }) => {
   try {
+    await requireUser(currentUserId);
     const { data, error } = await supabase
       .from('profiles')
       .select('id, username, avatar_url')
@@ -1281,6 +1502,7 @@ ipcMain.handle('search-users', async (event, { query, currentUserId }) => {
 // Mark messages from a partner as read
 ipcMain.handle('mark-read', async (event, { userId, partnerId }) => {
   try {
+    await requireUser(userId);
     const { error } = await supabase
       .from('messages')
       .update({ read: true })
@@ -1323,6 +1545,7 @@ ipcMain.handle('logout-user', async () => {
     const { error } = await supabase.auth.signOut();
     if (error) throw error;
     clearSession();
+    convKeyCache.clear();
     return { success: true };
   } catch (error) {
     console.error("Logout error:", error.message);
@@ -1349,6 +1572,7 @@ ipcMain.handle('get-announcement', async () => {
 
 ipcMain.handle('get-announcements', async () => {
   try {
+    await requireAdmin();
     const { data, error } = await supabase
       .from('announcements')
       .select('*')
@@ -1362,6 +1586,7 @@ ipcMain.handle('get-announcements', async () => {
 
 ipcMain.handle('create-announcement', async (event, { badge, title, subtitle, items }) => {
   try {
+    await requireAdmin();
     await supabase.from('announcements').update({ active: false }).eq('active', true);
     const { data, error } = await supabase
       .from('announcements')
@@ -1377,6 +1602,7 @@ ipcMain.handle('create-announcement', async (event, { badge, title, subtitle, it
 
 ipcMain.handle('toggle-announcement', async (event, { id, active }) => {
   try {
+    await requireAdmin();
     if (active) await supabase.from('announcements').update({ active: false }).eq('active', true);
     const { error } = await supabase.from('announcements').update({ active }).eq('id', id);
     if (error) throw error;
@@ -1388,6 +1614,7 @@ ipcMain.handle('toggle-announcement', async (event, { id, active }) => {
 
 ipcMain.handle('delete-announcement', async (event, id) => {
   try {
+    await requireAdmin();
     const { error } = await supabase.from('announcements').delete().eq('id', id);
     if (error) throw error;
     return { success: true };
