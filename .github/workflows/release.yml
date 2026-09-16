@@ -37,9 +37,11 @@ jobs:
         run: npm run check && npm run audit:prod
 
       - name: Create config.js from secrets
-        # Use only single quotes inside the script so it works in Bash and PowerShell.
+        # Prefer repository secrets, but retain the checked-in public client config
+        # when the secrets have not been configured. Fail before packaging if neither
+        # source contains usable values.
         run: >-
-          node -e "require('fs').writeFileSync('config.js', 'module.exports = ' + JSON.stringify({ supabaseUrl: process.env.SB_URL, supabaseKey: process.env.SB_KEY }) + ';\n')"
+          node -e "const fs=require('fs'),fallback=require('./config'),supabaseUrl=process.env.SB_URL||fallback.supabaseUrl,supabaseKey=process.env.SB_KEY||fallback.supabaseKey;if(!supabaseUrl||!supabaseKey)throw new Error('SUPABASE_URL and SUPABASE_KEY must be configured');const parsed=new URL(supabaseUrl);if(parsed.protocol!=='https:')throw new Error('SUPABASE_URL must use HTTPS');fs.writeFileSync('config.js','module.exports = '+JSON.stringify({supabaseUrl,supabaseKey})+';\n')"
         env:
           SB_URL: ${{ secrets.SUPABASE_URL }}
           SB_KEY: ${{ secrets.SUPABASE_KEY }}
